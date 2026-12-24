@@ -104,6 +104,29 @@ def save_state(risk_on: bool, bar_date: str):
 # ===========================================================================
 # ДАННЫЕ + СИГНАЛ
 # ===========================================================================
+# Биржа США закрывается в 16:00 по Нью-Йорку (в сокращённые дни — в 13:00).
+# Дневная свеча считается готовой только после этого времени + запас.
+MARKET_CLOSE_ET = (16, 10)
+
+
+def drop_unfinished_bar(df: pd.DataFrame) -> pd.DataFrame:
+    """Убирает сегодняшнюю свечу, если торги в Нью-Йорке ещё не закончились.
+
+    yfinance во время сессии отдаёт незакрытую дневную свечу с текущей ценой.
+    Сигнал стратегии считается только по закрытию, поэтому такую свечу
+    отбрасываем и считаем по последнему полному дню.
+    """
+    from zoneinfo import ZoneInfo
+    now_et = datetime.now(ZoneInfo("America/New_York"))
+    last_date = df.index[-1].date()
+    session_over = (now_et.hour, now_et.minute) >= MARKET_CLOSE_ET
+    if last_date == now_et.date() and not session_over:
+        print(f"  Свеча {last_date} ещё не закрыта "
+              f"(сейчас {now_et:%H:%M} по Нью-Йорку) — беру прошлый день.")
+        return df.iloc[:-1]
+    return df
+
+
 def fetch_data() -> pd.DataFrame:
     import yfinance as yf
     df = yf.download(SYMBOL, period="2y", interval="1d",
@@ -111,6 +134,7 @@ def fetch_data() -> pd.DataFrame:
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df.dropna()
+    df = drop_unfinished_bar(df)
     if len(df) < MA_LEN + 1:
         raise RuntimeError(f"Мало данных: {len(df)} баров, нужно {MA_LEN}+")
     return df
